@@ -206,22 +206,23 @@ export const usePuterStore = create<PuterStore>((set, get) => {
 
         try {
             await puter.auth.signOut();
-            set({
-                auth: {
-                    user: null,
-                    isAuthenticated: false,
-                    signIn: get().auth.signIn,
-                    signOut: get().auth.signOut,
-                    refreshUser: get().auth.refreshUser,
-                    checkAuthStatus: get().auth.checkAuthStatus,
-                    getUser: () => null,
-                },
-                isLoading: false,
-            });
         } catch (err) {
-            const msg = err instanceof Error ? err.message : "Sign out failed";
-            setError(msg);
+            // If signOut fails (e.g., when using a token), just clear the state
+            console.log("Sign out API call failed, clearing local state instead");
         }
+
+        set({
+            auth: {
+                user: null,
+                isAuthenticated: false,
+                signIn: get().auth.signIn,
+                signOut: get().auth.signOut,
+                refreshUser: get().auth.refreshUser,
+                checkAuthStatus: get().auth.checkAuthStatus,
+                getUser: () => null,
+            },
+            isLoading: false,
+        });
     };
 
     const refreshUser = async (): Promise<void> => {
