@@ -3,6 +3,7 @@ import { create } from "zustand";
 declare global {
     interface Window {
         puter: {
+            setAuthToken: (token: string) => void;
             auth: {
                 getUser: () => Promise<PuterUser>;
                 isSignedIn: () => Promise<boolean>;
@@ -126,37 +127,48 @@ export const usePuterStore = create<PuterStore>((set, get) => {
         set({ isLoading: true, error: null });
 
         try {
-            const isSignedIn = await puter.auth.isSignedIn();
-            if (isSignedIn) {
-                const user = await puter.auth.getUser();
-                set({
-                    auth: {
-                        user,
-                        isAuthenticated: true,
-                        signIn: get().auth.signIn,
-                        signOut: get().auth.signOut,
-                        refreshUser: get().auth.refreshUser,
-                        checkAuthStatus: get().auth.checkAuthStatus,
-                        getUser: () => user,
-                    },
-                    isLoading: false,
-                });
-                return true;
-            } else {
-                set({
-                    auth: {
-                        user: null,
-                        isAuthenticated: false,
-                        signIn: get().auth.signIn,
-                        signOut: get().auth.signOut,
-                        refreshUser: get().auth.refreshUser,
-                        checkAuthStatus: get().auth.checkAuthStatus,
-                        getUser: () => null,
-                    },
-                    isLoading: false,
-                });
-                return false;
+            // First try isSignedIn(), if that fails or returns false, try getUser() directly (for token auth)
+            let isSignedIn = false;
+            try {
+                isSignedIn = await puter.auth.isSignedIn();
+            } catch (e) {
+                // Ignore error, try getUser() directly
             }
+
+            if (isSignedIn || import.meta.env.VITE_PUTER_AUTH_TOKEN) {
+                try {
+                    const user = await puter.auth.getUser();
+                    set({
+                        auth: {
+                            user,
+                            isAuthenticated: true,
+                            signIn: get().auth.signIn,
+                            signOut: get().auth.signOut,
+                            refreshUser: get().auth.refreshUser,
+                            checkAuthStatus: get().auth.checkAuthStatus,
+                            getUser: () => user,
+                        },
+                        isLoading: false,
+                    });
+                    return true;
+                } catch (e) {
+                    // If getUser() fails, we're not authenticated
+                }
+            }
+            
+            set({
+                auth: {
+                    user: null,
+                    isAuthenticated: false,
+                    signIn: get().auth.signIn,
+                    signOut: get().auth.signOut,
+                    refreshUser: get().auth.refreshUser,
+                    checkAuthStatus: get().auth.checkAuthStatus,
+                    getUser: () => null,
+                },
+                isLoading: false,
+            });
+            return false;
         } catch (err) {
             const msg =
                 err instanceof Error ? err.message : "Failed to check auth status";
@@ -330,28 +342,52 @@ export const usePuterStore = create<PuterStore>((set, get) => {
     const feedback = async (path: string, message: string) => {
         const puter = getPuter();
         if (!puter) {
-            setError("Puter.js not available");
-            return;
+            throw new Error("Puter.js not available");
         }
 
-        return puter.ai.chat(
-            [
-                {
-                    role: "user",
-                    content: [
+        const models = [
+            "anthropic/claude-haiku-4-5",
+            "google/gemini-2.0-flash",
+            "deepseek/deepseek-chat",
+        ];
+
+        let lastError: unknown;
+        for (const model of models) {
+            try {
+                console.log(`Trying model: ${model}`);
+                return (await puter.ai.chat(
+                    [
                         {
-                            type: "file",
-                            puter_path: path,
-                        },
-                        {
-                            type: "text",
-                            text: message,
+                            role: "user",
+                            content: [
+                                {
+                                    type: "file",
+                                    puter_path: path,
+                                },
+                                {
+                                    type: "text",
+                                    text: message,
+                                },
+                            ],
                         },
                     ],
-                },
-            ],
-            { model: "claude-3-7-sonnet" }
-        ) as Promise<AIResponse | undefined>;
+                    { model }
+                )) as AIResponse;
+            } catch (err) {
+                console.error(`Model ${model} failed:`, err);
+                lastError = err;
+            }
+        }
+
+        const errorMsg =
+            lastError instanceof Error
+                ? lastError.message
+                : typeof lastError === "object" &&
+                  lastError !== null &&
+                  "message" in lastError
+                  ? String((lastError as { message: unknown }).message)
+                  : "Failed to analyze resume";
+        throw new Error(errorMsg);
     };
 
     const img2txt = async (image: string | File | Blob, testMode?: boolean) => {

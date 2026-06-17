@@ -29,7 +29,32 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const { init } = usePuterStore();
 
   useEffect(() => {
-    init()
+    // Wait for puter.js to load and set auth token if available
+    const setToken = () => {
+      if (window.puter && import.meta.env.VITE_PUTER_AUTH_TOKEN) {
+        window.puter.auth.setAuthToken(import.meta.env.VITE_PUTER_AUTH_TOKEN);
+      }
+    };
+
+    // Check immediately and poll until puter.js is available
+    setToken();
+    const interval = setInterval(() => {
+      if (window.puter) {
+        clearInterval(interval);
+        setToken();
+        init();
+      }
+    }, 100);
+
+    // Timeout after 10 seconds
+    setTimeout(() => {
+      clearInterval(interval);
+      if (window.puter) {
+        init();
+      }
+    }, 10000);
+
+    return () => clearInterval(interval);
   }, [init]);
 
   return (
